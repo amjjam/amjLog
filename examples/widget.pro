@@ -1,0 +1,9 @@
+QT += widgets
+TEMPLATE = app
+CONFIG += c++17
+TARGET = log-widget-example
+SOURCES += $$PWD/widget.C
+INCLUDEPATH += $$PWD/../include
+isEmpty(AMJCOM_PREFIX): AMJCOM_PREFIX = /usr/local
+INCLUDEPATH += $$AMJCOM_PREFIX/include
+LIBS += -L$$PWD/../build -lamjQLog -lamjLogCom -lamjLog -L$$AMJCOM_PREFIX/lib -lamjCom -pthread

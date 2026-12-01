@@ -1,0 +1,12 @@
+QT += widgets
+TEMPLATE = lib
+CONFIG += staticlib c++17
+TARGET = amjQLog
+DESTDIR = $$PWD/build
+OBJECTS_DIR = build/qmake
+MOC_DIR = build/qmake
+INCLUDEPATH += $$PWD/include
+isEmpty(AMJCOM_PREFIX): AMJCOM_PREFIX = /usr/local
+INCLUDEPATH += $$AMJCOM_PREFIX/include
+HEADERS += $$PWD/include/amjQLog.H
+SOURCES += $$PWD/src/amjQLog.C

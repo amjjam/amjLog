@@ -1,0 +1,14 @@
+Build and install all three shared libraries (.so):
+
+make clean
+make QT=1 prefix=/opt/amj
+make install QT=1 prefix=/opt/amj
+
+For just the core and communication libraries, use COM=1 instead of QT=1.
+
+After updating amjLog.H with the application and fileEnabled configuration
+members, clean-rebuild and reinstall these libraries, then clean-rebuild
+any dependent libraries and applications against the installed header.
+The Config layout has changed, so old binaries must not be mixed with it.
+
+See README.md, "Log file locations", for default paths and explicit overrides.
