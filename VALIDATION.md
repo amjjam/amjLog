@@ -1,5 +1,16 @@
 # Validation
 
+## JSON Lines update
+
+`make test` passed on Debian 13 with GCC 14 and C++17. The core tests
+exercise JSON Lines by itself and alongside plain text, default and explicit
+paths, escaping, UTF-8, severity filtering, appending after reconfiguration,
+and rotation. Python's JSON parser also verified each record in the active
+and rotated test files. The transport and Qt tests were not rerun for this
+update.
+
+## Previous validation
+
 Built and tested on Ubuntu 24.04, GCC with C++17, bundled spdlog 1.15.3,
 and Qt 6.4.2 (offscreen platform).
 

@@ -1,11 +1,85 @@
 #include "amjLog.H"
 #include <cassert>
+#include <cstdlib>
+#include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <iterator>
+#include <stdexcept>
 #include <thread>
 #include <cstdio>
 
 using namespace amjLog;
+
+static std::string readFile(const std::filesystem::path &path){
+  std::ifstream input(path,std::ios::binary);
+  assert(input);
+  return {std::istreambuf_iterator<char>(input),std::istreambuf_iterator<char>()};
+}
+
+static void testJsonFiles(){
+  namespace fs=std::filesystem;
+  const auto state=fs::absolute("build/test-json-state");
+  fs::remove_all(state);
+  const int setState=setenv("XDG_STATE_HOME",state.c_str(),1);
+  assert(setState==0);
+  const auto dir=state/"amjLog";
+  const auto json=dir/"core.jsonl";
+  const auto plain=dir/"core.log";
+
+  Config c;
+  c.console=false;
+  c.application="core";
+  Logger log(c);
+  assert(!fs::exists(dir));
+  c.jsonEnabled=true;
+  log.configure(c);
+  log.flush();
+  assert(readFile(json).empty() && !fs::exists(plain));
+  std::string text="a\"\\\n\t";
+  text+='\0';
+  text+="æ";
+  text+=char(0xff);
+  log.log(Level::Info,text,"source\n");
+  log.debug("filtered");
+
+  c.fileEnabled=true;
+  log.configure(c); // Pending JSON entry must survive reopening the same file.
+  log.warn("both formats");
+  const auto records=readFile(json);
+  assert(records.find("\"level\":\"info\",\"source\":\"source\\u000a\",\"text\":"
+                      "\"a\\\"\\\\\\u000a\\u0009\\u0000æ\\ufffd\"}\n")!=std::string::npos);
+  assert(records.find("\"level\":\"warn\",\"source\":\"application\","
+                      "\"text\":\"both formats\"}\n")!=std::string::npos);
+  assert(records.find("filtered")==std::string::npos);
+  assert(readFile(plain).find(" [application] [warning] both formats\n")!=std::string::npos);
+
+  c.jsonEnabled=false;
+  c.fileEnabled=false;
+  c.json_filename=(state/"custom"/"events.jsonl").string();
+  c.file_bytes=1; // Even an oversized record goes into an empty file.
+  c.file_backups=1;
+  log.configure(c);
+  log.info("rotated");
+  log.info("active");
+  log.flush();
+  const auto backup=readFile(state/"custom"/"events.1.jsonl");
+  const auto active=readFile(c.json_filename);
+  assert(backup.find("\"text\":\"rotated\"}\n")!=std::string::npos);
+  assert(active.find("\"text\":\"active\"}\n")!=std::string::npos);
+  assert(readFile(json)==records);
+
+  c.filename=c.json_filename;
+  try{
+    log.configure(c);
+    assert(false);
+  }
+  catch(const std::invalid_argument &){}
+  log.info("after rejected configuration");
+  log.flush();
+  assert(readFile(state/"custom"/"events.1.jsonl")==active);
+}
+
 int main(){
   Config c;
   c.console=false;
@@ -79,5 +153,6 @@ int main(){
   log.flush();
   assert(std::ifstream(c.filename).good());
   assert(std::ifstream("build/test-output.1.log").good());
-  std::cout<<"Core tests passed: history, readers, limits, restart, concurrency, file rotation\n";
+  testJsonFiles();
+  std::cout<<"Core tests passed: history, readers, limits, restart, concurrency, file rotation, JSON\n";
 }

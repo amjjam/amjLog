@@ -2,6 +2,7 @@
 
 // These are private, vendored headers. No spdlog/fmt library is linked.
 #include <spdlog/details/log_msg.h>
+#include <spdlog/formatter.h>
 #include <spdlog/sinks/base_sink.h>
 #include <spdlog/sinks/rotating_file_sink.h>
 #include <spdlog/sinks/stdout_color_sinks.h>
@@ -21,9 +22,8 @@
 namespace amjLog {
 namespace {
 
-// Explicit filenames retain their existing relative/absolute path semantics.
-std::filesystem::path filePath(const Config &c){
-  if(!c.filename.empty()) return c.filename;
+std::filesystem::path filePath(const Config &c,const std::string &filename,const char *suffix){
+  if(!filename.empty()) return filename;
   if(c.application.empty() || c.application=="." || c.application==".." ||
      c.application.find('/')!=std::string::npos ||
      c.application.find('\0')!=std::string::npos)
@@ -37,8 +37,54 @@ std::filesystem::path filePath(const Config &c){
       throw std::runtime_error("amjLog: default file output requires absolute XDG_STATE_HOME or HOME");
     base=std::filesystem::path(home)/".local"/"state";
   }
-  return base/"amjLog"/(c.application+".log");
+  return base/"amjLog"/(c.application+suffix);
 }
+
+using RotatingFileSink=spdlog::sinks::rotating_file_sink_mt;
+
+std::shared_ptr<RotatingFileSink> makeFileSink(const std::filesystem::path &path,const Config &c){
+  if(!path.parent_path().empty())
+    std::filesystem::create_directories(path.parent_path());
+  return std::make_shared<RotatingFileSink>(path.string(),c.file_bytes,c.file_backups);
+}
+
+void appendJsonString(spdlog::memory_buf_t &out,spdlog::string_view_t text){
+  constexpr char hex[]="0123456789abcdef";
+  out.push_back('"');
+  fmt::detail::for_each_codepoint(text,[&](uint32_t cp,fmt::string_view bytes){
+    if(cp=='"' || cp=='\\'){
+      out.push_back('\\');
+      out.push_back(static_cast<char>(cp));
+    }
+    else if(cp<0x20){
+      out.append(fmt::string_view("\\u00"));
+      out.push_back(hex[cp>>4]);
+      out.push_back(hex[cp&0x0f]);
+    }
+    else if(cp==fmt::detail::invalid_code_point) out.append(fmt::string_view("\\ufffd"));
+    else out.append(bytes);
+    return true;
+  });
+  out.push_back('"');
+}
+
+class JsonLinesFormatter:public spdlog::formatter{
+public:
+  std::unique_ptr<spdlog::formatter> clone() const override{
+    return std::make_unique<JsonLinesFormatter>();
+  }
+
+  void format(const spdlog::details::log_msg &msg,spdlog::memory_buf_t &out) override{
+    const auto time=std::chrono::duration_cast<std::chrono::microseconds>(
+      msg.time.time_since_epoch()).count();
+    fmt::format_to(fmt::appender(out),"{{\"time_us\":{},\"level\":\"{}\",\"source\":",
+                   time,levelName(static_cast<Level>(msg.level)));
+    appendJsonString(out,msg.logger_name);
+    out.append(fmt::string_view(",\"text\":"));
+    appendJsonString(out,msg.payload);
+    out.append(fmt::string_view("}\n"));
+  }
+};
 
 size_t entryBytes(const Entry &e){return 25+e.source.size()+e.text.size();}
 
@@ -135,22 +181,33 @@ public:
 
   void setup(const Config &c){
     const bool useFile=c.fileEnabled || !c.filename.empty();
+    const bool useJson=c.jsonEnabled || !c.json_filename.empty();
     if(c.history_messages<1 || c.history_bytes<MaxEntryBytes ||
-       c.level>Level::Off || (useFile && c.file_bytes==0))
+       c.level>Level::Off || ((useFile || useJson) && c.file_bytes==0))
       throw std::invalid_argument("Invalid amjLog configuration");
+    const auto textPath=useFile?filePath(c,c.filename,".log"):std::filesystem::path{};
+    const auto jsonPath=useJson?filePath(c,c.json_filename,".jsonl"):std::filesystem::path{};
+    if(useFile && useJson){
+      std::error_code ec;
+      if(std::filesystem::weakly_canonical(std::filesystem::absolute(textPath))==
+         std::filesystem::weakly_canonical(std::filesystem::absolute(jsonPath)) ||
+         std::filesystem::equivalent(textPath,jsonPath,ec))
+        throw std::invalid_argument("amjLog: plain text and JSON paths must be distinct");
+    }
+    Config nextConfig=c;
+    // Opening the same path during reconfiguration must see all pending writes.
+    for(auto &sink:sinks) sink->flush();
     auto h=std::make_shared<HistorySink>(c);
     std::vector<spdlog::sink_ptr> next{h};
     if(c.console) next.push_back(std::make_shared<spdlog::sinks::stderr_color_sink_mt>());
-    if(useFile){
-      const auto path=filePath(c);
-      if(!path.parent_path().empty())
-        std::filesystem::create_directories(path.parent_path());
-      next.push_back(std::make_shared<spdlog::sinks::rotating_file_sink_mt>(
-        path.string(),c.file_bytes,c.file_backups));
-    }
+    if(useFile) next.push_back(makeFileSink(textPath,c));
     for(auto &sink:next) sink->set_pattern("[%Y-%m-%d %H:%M:%S.%e] [%n] [%l] %v");
-    for(auto &sink:sinks) sink->flush();
-    config=c;
+    if(useJson){
+      auto sink=makeFileSink(jsonPath,c);
+      sink->set_formatter(std::make_unique<JsonLinesFormatter>());
+      next.push_back(std::move(sink));
+    }
+    config=std::move(nextConfig);
     history=std::move(h);
     sinks=std::move(next);
   }

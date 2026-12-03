@@ -134,7 +134,8 @@ files have not been modified by this package.
 amjLog::Config config;
 config.source="DataStreamer";
 config.application="DataStreamer";  // Default log filename stem
-config.fileEnabled=true;            // Enable file output at the default path
+config.fileEnabled=true;            // Enable DataStreamer.log
+config.jsonEnabled=true;            // Enable DataStreamer.jsonl
 amjLog::configure(config);           // Before starting worker threads
 
 amjLog::info("Starting streamer");
@@ -148,8 +149,8 @@ history, and file output disabled. When enabled, files rotate at 5 MiB
 with three backups.
 Empty text is ignored. Repeated events stay separate in the core history.
 A log entry in memory is capped at 8 KiB including its fields; oversized text
-or source is truncated with a marker. File/console output retains the original
-text. The byte budget measures encoded content, not container/allocator overhead.
+or source is truncated with a marker. File and console outputs receive the
+full message. The byte budget measures encoded content, not container/allocator overhead.
 History byte budget must be at least 8 KiB and history count must be positive.
 
 Severity values are Trace, Debug, Info, Warn, Error, Critical, Off. Critical
@@ -166,46 +167,48 @@ are serialized by a mutex, so concurrent writers and readers are supported.
 
 ## Log file locations
 
-Set `application` and `fileEnabled=true`, leaving `filename` empty, to use:
+Plain text and JSON Lines file outputs can be enabled independently or together.
 
-- `$XDG_STATE_HOME/amjLog/<application>.log` when `XDG_STATE_HOME` is a
-  nonempty absolute path.
-- Otherwise, `$HOME/.local/state/amjLog/<application>.log`.
+| Format | Enable the default path | Default filename | Explicit path |
+| --- | --- | --- | --- |
+| Plain text | `fileEnabled=true` | `<application>.log` | `filename` |
+| JSON Lines | `jsonEnabled=true` | `<application>.jsonl` | `json_filename` |
 
-For the example above, the usual location is
-`~/.local/state/amjLog/DataStreamer.log`. Parent directories are created
-when configuring the logger. Relative or empty `XDG_STATE_HOME` values are
-ignored. If no usable absolute state or home directory is available,
-configuration throws an exception.
+Default files go in `$XDG_STATE_HOME/amjLog/` when `XDG_STATE_HOME` is a nonempty
+absolute path, and otherwise in `$HOME/.local/state/amjLog/`. Configuration
+throws an exception if a default path is requested without a usable base
+directory. Parent directories are created when configuring the logger.
 
 `application` is a filename stem, separate from `source`, which labels log
 messages. For default file output it must be nonempty, must not be `.` or
-`..`, and must not contain `/` or a null character. The `.log` suffix is
-added automatically. Supplying an application name alone does not enable
-file output.
+`..`, and must not contain `/` or a null character.
 
-An explicit filename overrides the default location and enables file output,
-even when `fileEnabled` is false. Existing configurations therefore continue
-to work:
+A nonempty explicit path enables its format and takes precedence over its
+default location, even with the corresponding flag set to false.
 
 ```cpp
 config.filename="logs/streamer.log"; // Relative to the working directory
-// Or: config.filename="/var/log/obs/DataStreamer.log";
+config.json_filename="logs/streamer.jsonl";
 ```
 
-Explicit paths are used as supplied; `~` and environment-variable references
-inside `filename` are not expanded. For `/var/log/obs`, arrange directory
-permissions for the account running the program during installation.
-Directory creation and file-open failures propagate as exceptions.
+Explicit paths are used as supplied without shell expansion. Directory
+creation and file-open failures propagate as exceptions. Give the two
+outputs and their rotated backups separate paths.
 
-To disable file output, set `fileEnabled=false` and clear `filename`.
-`file_bytes` and `file_backups` control rotation for both explicit and default
-paths. The in-memory history limits are independent of file rotation.
+To disable a format, set its flag to false and clear its explicit path.
+`file_bytes` and `file_backups` apply independently to each enabled file.
+Rotation inserts the backup number before the extension, for example
+`streamer.1.log` and `streamer.1.jsonl`.
 
-The new `application` and `fileEnabled` members change the layout of `Config`.
-Clean-rebuild and reinstall amjLog and rebuild dependent libraries and
-applications against the updated header; do not mix old binaries with the
-new configuration layout. See README.build for build commands.
+Each line contains one JSON object for one message. The fields are
+`time_us` (Unix epoch microseconds), `level` (lowercase severity), `source`,
+and `text`. Strings preserve valid UTF-8 and escape JSON control characters.
+Malformed UTF-8 bytes are represented by U+FFFD. Parse the file one line at a
+time. When the logger reopens a file, new records are appended.
+
+The JSON configuration members change the layout of `Config`.
+Clean-rebuild and reinstall amjLog, then rebuild dependent libraries and
+applications against the updated header. See README.build for build commands.
 
 ## Server integration
 
@@ -389,7 +392,7 @@ header. No changes to amjLogCom or the wire protocol are required.
 ## Tests
 
 `make test` covers filtering, independent readers, rollover, startup tail,
-restart, count/byte caps, concurrent writers, and file rotation.
+restart, count/byte caps, concurrent writers, file rotation, and JSON logging.
 `make test-com` uses fake generic endpoints with the real amjCom::Packet,
 covering routing, cursor preservation, reconnect, timeouts, failed sends,
 late/duplicate responses, callback retry, restart and truncated packets.

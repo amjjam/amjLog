@@ -40,13 +40,15 @@ struct Config{
   std::string source="application";
   Level level=Level::Info;
   bool console=true;
-  std::string filename;                  // Explicit path enables file output and overrides the default
+  std::string filename;                  // Explicit path enables plain text output
   size_t file_bytes=5*1024*1024;
   size_t file_backups=3;
   size_t history_messages=1000;
   size_t history_bytes=1024*1024;         // Encoded entry bytes, not allocator overhead
   std::string application;               // Filename stem for default file output
-  bool fileEnabled=false;                // Use default path when filename is empty
+  bool fileEnabled=false;                // Use default .log path when filename is empty
+  std::string json_filename;             // Explicit path enables JSON Lines output
+  bool jsonEnabled=false;                // Use default .jsonl path when json_filename is empty
 };
 
 class Logger{
