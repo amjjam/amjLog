@@ -33,6 +33,12 @@ public:
     }
     for(const auto &e:response.entries) this->q->addEntry(e);
   }){
+    localTimer=new QTimer(q);
+    QObject::connect(localTimer,&QTimer::timeout,q,[this]{pollLocal();});
+    localCatchup=new QTimer(q);
+    localCatchup->setSingleShot(true);
+    localCatchup->setInterval(25);
+    QObject::connect(localCatchup,&QTimer::timeout,q,[this]{pollLocal();});
     timer=new QTimer(q);
     QObject::connect(timer,&QTimer::timeout,q,&amjQLog::poll);
     catchup=new QTimer(q);
@@ -43,11 +49,37 @@ public:
   amjQLog *q;
   amjLogCom::Client client;
   QTimer *timer=nullptr,*catchup=nullptr;
+  amjLog::Logger *localLogger=nullptr;
+  amjLog::Request localRequest;
+  QTimer *localTimer=nullptr,*localCatchup=nullptr;
   QDialog *dialog=nullptr;
   QTableWidget *table=nullptr;
   std::deque<Row> rows;
   int maximum=100;
   std::atomic<quint64> generation{0};
+
+  void pollLocal(){
+    if(!localLogger) return;
+    try{
+      const auto response=localLogger->get(localRequest);
+      if(response.history_lost){
+        Row row;
+        row.time=QDateTime::currentDateTime();
+        row.level=amjLog::Level::Warn;
+        row.source="amjQLog";
+        row.text="Some earlier local log messages are no longer available.";
+        append(std::move(row));
+      }
+      for(const auto &entry:response.entries) q->addEntry(entry);
+      localRequest.run_id=response.run_id;
+      localRequest.after_sequence=response.last_sequence;
+      if(response.more_available && !localCatchup->isActive()) localCatchup->start();
+    }
+    catch(const std::exception &e){
+      // Display only: never feed polling errors back into the attached logger.
+      q->add(QString("Local logging: ")+QString::fromUtf8(e.what()));
+    }
+  }
 
   QColor color(amjLog::Level level) const{
     if(level>=amjLog::Level::Error) return QColor(190,35,35);
@@ -117,6 +149,15 @@ void amjQLog::setCommunicator(amjCom::Client client,int interval){
   // Forward Connected via pushStatus(); no unsynchronized Endpoint::status() read.
   if(interval>0) impl->timer->start(interval);
 }
+void amjQLog::setLocalLogger(amjLog::Logger *logger,int interval){
+  impl->localTimer->stop();
+  impl->localCatchup->stop();
+  if(logger!=impl->localLogger) impl->localRequest=amjLog::Request{};
+  impl->localLogger=logger;
+  if(!logger) return;
+  if(interval>0) impl->localTimer->start(interval);
+  impl->pollLocal();
+}
 bool amjQLog::receive(amjCom::Packet &packet){
   if(!amjLogCom::isLogPacket(packet)) return false;
   if(QThread::currentThread()!=thread()){
@@ -147,6 +188,11 @@ void amjQLog::pushStatus(amjCom::Status status){
   else poll();
 }
 void amjQLog::poll(){
+  if(QThread::currentThread()!=thread()){
+    QMetaObject::invokeMethod(this,[this]{poll();},Qt::QueuedConnection);
+    return;
+  }
+  impl->pollLocal();
   try{impl->client.poll();}
   catch(const std::exception &e){emit communicationError(QString::fromUtf8(e.what()));}
 }

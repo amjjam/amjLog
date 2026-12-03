@@ -16,6 +16,12 @@ public:
   QSize minimumSizeHint() const override;
 
   void setCommunicator(amjCom::Client client,int pollIntervalMs=1000);
+  // Configure on the GUI thread. The logger must outlive its attachment.
+  // nullptr detaches; interval<=0 allows manual polling via poll().
+  void setLocalLogger(amjLog::Logger *logger,int pollIntervalMs=1000);
+  void setLocalLogger(amjLog::Logger &logger,int pollIntervalMs=1000){
+    setLocalLogger(&logger,pollIntervalMs);
+  }
   bool receive(amjCom::Packet &packet);
   void pushStatus(amjCom::Status status);
   void addEntry(const amjLog::Entry &entry);

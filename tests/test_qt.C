@@ -57,4 +57,50 @@ int main(int argc,char **argv){
   app.processEvents();
   assert(table->item(1,3)->text()=="remote event");
   assert(table->item(1,2)->text()=="application");
+
+  config.source="GUI";
+  config.history_messages=2;
+  amjLog::Logger local(config);
+  log->setMaximumMessages(30);
+  const int initial=table->rowCount();
+  local.info("local startup");
+  log->setLocalLogger(local,0);
+  assert(table->rowCount()==initial+1);
+  assert(table->item(initial,2)->text()=="GUI");
+  log->poll();
+  log->setLocalLogger(local,0);
+  assert(table->rowCount()==initial+1);
+  assert(table->item(initial,3)->text()=="local startup");
+  std::thread localWorker([&]{local.info("local worker");});
+  localWorker.join();
+  log->poll();
+  assert(table->item(table->rowCount()-1,3)->text()=="local worker");
+
+  // Local reads must not consume the pending remote response/cursor.
+  logger.info("second remote event");
+  client->request.begin();
+  assert(server.receive(session,client->request));
+  session->response.begin();
+  assert(log->receive(session->response));
+  assert(table->item(table->rowCount()-1,3)->text()=="second remote event");
+
+  log->setCommunicator({},0);
+  local.info("after disconnect");
+  log->poll();
+  assert(table->item(table->rowCount()-1,3)->text()=="after disconnect");
+  local.info("overwritten");local.info("retained one");local.info("retained two");
+  const int beforeLoss=table->rowCount();
+  log->poll();
+  assert(table->rowCount()==beforeLoss+3);
+  assert(table->item(beforeLoss,3)->text().contains("earlier local"));
+  local.configure(config);
+  local.info("new run");
+  log->poll();
+  assert(table->item(table->rowCount()-1,3)->text()=="new run");
+  log->setLocalLogger(nullptr);
+  const int detached=table->rowCount();
+  local.info("not displayed");
+  log->poll();
+  assert(table->rowCount()==detached);
+
 }

@@ -321,6 +321,52 @@ at 8,192 UTF-16 code units and source at 256. Click for a four-column history
 it cannot expand the main window based on message length. Keep the explicit
 stretch argument `addWidget(logDisplay,1)` so QStatusBar allocates free space.
 
+## Displaying local and remote logs together
+
+Attach the GUI process's logger once, on the GUI thread:
+
+```cpp
+messages->setLocalLogger(amjLog::defaultLogger());
+messages->setCommunicator(client,1000); // Optional remote stream
+```
+
+Now `amjLog::info("Sending updated file list")` anywhere in the GUI process
+appears in the widget on its next local poll. Configure that process's logger
+before attaching it, for example with `config.source="DataStreamerGUI"`.
+The remote process should use its own source, such as `DataStreamer`, so the
+history's Source column distinguishes the messages.
+
+Local and remote readers use independent run IDs, sequence positions, and
+timers. Local polling continues while the remote connection is disconnected
+or replaced. Both streams feed the same bounded display, in arrival order;
+they are not globally sorted by timestamps. Neither stream is written back
+to the local logger. Local display respects the logger's severity threshold.
+
+`setLocalLogger(logger,intervalMs)` defaults to 1000 ms and immediately reads
+recent history on attachment (up to 100 entries requested per batch).
+Catch-up batches are bounded and spaced by 25 ms. A changed logger or run ID
+starts a fresh recent-history read; repeated attachment of the same logger
+preserves its cursor. Overwritten local history produces a display-only warning.
+An interval <=0 disables the regular local timer; `poll()` reads both streams.
+Remote and local catch-up timers remain available.
+
+The widget does not own the local logger. Keep it alive until the widget is
+destroyed or detach it on the GUI thread with
+`messages->setLocalLogger(nullptr)`. Detachment stops the local timers and
+leaves displayed messages intact. The default logger normally outlives the
+application's widgets. Independent loggers require explicit lifetime care.
+
+In DataStreamerGUI, replace calls to a helper that both logs and emits a
+message signal with `amjLog::info(text)` (use `text.toStdString()` for QString).
+Remove the old `signal_setMessage` forwarding connection and its unused
+signal/helper declarations once all call sites have been converted. Keeping
+that forwarding path would display the same message twice.
+Keep `messages->add()` for intentional display-only text, including logging
+connection errors; do not route those errors back through amjLog.
+
+Rebuild and reinstall libamjQLog, then rebuild GUI applications using the new
+header. No changes to amjLogCom or the wire protocol are required.
+
 ## Protocol and limits
 
 - Native amjCom scalar/string encoding, version 1; homogeneous byte order and
